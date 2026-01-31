@@ -1,0 +1,251 @@
+package porkbun
+
+import (
+	"context"
+	"fmt"
+)
+
+// RecordType represents a DNS record type.
+type RecordType string
+
+const (
+	RecordTypeA     RecordType = "A"
+	RecordTypeMX    RecordType = "MX"
+	RecordTypeCNAME RecordType = "CNAME"
+	RecordTypeALIAS RecordType = "ALIAS"
+	RecordTypeTXT   RecordType = "TXT"
+	RecordTypeNS    RecordType = "NS"
+	RecordTypeAAAA  RecordType = "AAAA"
+	RecordTypeSRV   RecordType = "SRV"
+	RecordTypeTLSA  RecordType = "TLSA"
+	RecordTypeCAA   RecordType = "CAA"
+	RecordTypeHTTPS RecordType = "HTTPS"
+	RecordTypeSVCB  RecordType = "SVCB"
+	RecordTypeSSHFP RecordType = "SSHFP"
+)
+
+// DNSRecord represents a DNS record.
+type DNSRecord struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Content string `json:"content"`
+	TTL     string `json:"ttl"`
+	Prio    string `json:"prio"`
+	Notes   string `json:"notes"`
+}
+
+// CreateDNSRecordRequest contains the parameters for creating a DNS record.
+type CreateDNSRecordRequest struct {
+	// Name is the subdomain for the record (not including the domain).
+	// Leave blank for root domain. Use * for wildcard.
+	Name string
+	// Type is the record type (A, AAAA, CNAME, etc).
+	Type RecordType
+	// Content is the answer content for the record.
+	Content string
+	// TTL is the time to live in seconds (minimum and default is 600).
+	TTL int
+	// Prio is the priority for records that support it (e.g., MX).
+	Prio int
+	// Notes are optional notes for the record.
+	Notes string
+}
+
+// CreateDNSRecordResponse is the response from the CreateDNSRecord API call.
+type CreateDNSRecordResponse struct {
+	Status string `json:"status"`
+	ID     string `json:"id"`
+}
+
+// CreateDNSRecord creates a DNS record for a domain.
+func (c *Client) CreateDNSRecord(ctx context.Context, domain string, record *CreateDNSRecordRequest) (*CreateDNSRecordResponse, error) {
+	req := c.withAuth(map[string]any{
+		"type":    string(record.Type),
+		"content": record.Content,
+	})
+
+	if record.Name != "" {
+		req["name"] = record.Name
+	}
+	if record.TTL > 0 {
+		req["ttl"] = fmt.Sprintf("%d", record.TTL)
+	}
+	if record.Prio > 0 {
+		req["prio"] = fmt.Sprintf("%d", record.Prio)
+	}
+	if record.Notes != "" {
+		req["notes"] = record.Notes
+	}
+
+	var resp CreateDNSRecordResponse
+	if err := c.do(ctx, "/dns/create/"+domain, req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// EditDNSRecordRequest contains the parameters for editing a DNS record.
+type EditDNSRecordRequest struct {
+	// Name is the subdomain for the record (not including the domain).
+	// Leave blank for root domain. Use * for wildcard.
+	Name string
+	// Type is the record type (A, AAAA, CNAME, etc).
+	Type RecordType
+	// Content is the answer content for the record.
+	Content string
+	// TTL is the time to live in seconds (minimum and default is 600).
+	TTL int
+	// Prio is the priority for records that support it (e.g., MX).
+	Prio int
+	// Notes are optional notes. Empty string clears notes, nil makes no changes.
+	Notes *string
+}
+
+// EditDNSRecordResponse is the response from the EditDNSRecord API call.
+type EditDNSRecordResponse struct {
+	Status string `json:"status"`
+}
+
+// EditDNSRecord edits a DNS record by domain and record ID.
+func (c *Client) EditDNSRecord(ctx context.Context, domain, recordID string, record *EditDNSRecordRequest) (*EditDNSRecordResponse, error) {
+	req := c.withAuth(map[string]any{
+		"type":    string(record.Type),
+		"content": record.Content,
+	})
+
+	if record.Name != "" {
+		req["name"] = record.Name
+	}
+	if record.TTL > 0 {
+		req["ttl"] = fmt.Sprintf("%d", record.TTL)
+	}
+	if record.Prio > 0 {
+		req["prio"] = fmt.Sprintf("%d", record.Prio)
+	}
+	if record.Notes != nil {
+		req["notes"] = *record.Notes
+	}
+
+	var resp EditDNSRecordResponse
+	if err := c.do(ctx, "/dns/edit/"+domain+"/"+recordID, req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// EditDNSRecordByNameTypeRequest contains the parameters for editing DNS records by name and type.
+type EditDNSRecordByNameTypeRequest struct {
+	// Content is the answer content for the record.
+	Content string
+	// TTL is the time to live in seconds (minimum and default is 600).
+	TTL int
+	// Prio is the priority for records that support it (e.g., MX).
+	Prio int
+	// Notes are optional notes. Empty string clears notes, nil makes no changes.
+	Notes *string
+}
+
+// EditDNSRecordByNameTypeResponse is the response from the EditDNSRecordByNameType API call.
+type EditDNSRecordByNameTypeResponse struct {
+	Status string `json:"status"`
+}
+
+// EditDNSRecordByNameType edits all DNS records matching a subdomain and type.
+func (c *Client) EditDNSRecordByNameType(ctx context.Context, domain string, recordType RecordType, subdomain string, record *EditDNSRecordByNameTypeRequest) (*EditDNSRecordByNameTypeResponse, error) {
+	req := c.withAuth(map[string]any{
+		"content": record.Content,
+	})
+
+	if record.TTL > 0 {
+		req["ttl"] = fmt.Sprintf("%d", record.TTL)
+	}
+	if record.Prio > 0 {
+		req["prio"] = fmt.Sprintf("%d", record.Prio)
+	}
+	if record.Notes != nil {
+		req["notes"] = *record.Notes
+	}
+
+	endpoint := fmt.Sprintf("/dns/editByNameType/%s/%s", domain, recordType)
+	if subdomain != "" {
+		endpoint = fmt.Sprintf("/dns/editByNameType/%s/%s/%s", domain, recordType, subdomain)
+	}
+
+	var resp EditDNSRecordByNameTypeResponse
+	if err := c.do(ctx, endpoint, req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// DeleteDNSRecordResponse is the response from the DeleteDNSRecord API call.
+type DeleteDNSRecordResponse struct {
+	Status string `json:"status"`
+}
+
+// DeleteDNSRecord deletes a DNS record by domain and record ID.
+func (c *Client) DeleteDNSRecord(ctx context.Context, domain, recordID string) (*DeleteDNSRecordResponse, error) {
+	var resp DeleteDNSRecordResponse
+	if err := c.do(ctx, "/dns/delete/"+domain+"/"+recordID, c.authOnly(), &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// DeleteDNSRecordByNameTypeResponse is the response from the DeleteDNSRecordByNameType API call.
+type DeleteDNSRecordByNameTypeResponse struct {
+	Status string `json:"status"`
+}
+
+// DeleteDNSRecordByNameType deletes all DNS records matching a subdomain and type.
+func (c *Client) DeleteDNSRecordByNameType(ctx context.Context, domain string, recordType RecordType, subdomain string) (*DeleteDNSRecordByNameTypeResponse, error) {
+	endpoint := fmt.Sprintf("/dns/deleteByNameType/%s/%s", domain, recordType)
+	if subdomain != "" {
+		endpoint = fmt.Sprintf("/dns/deleteByNameType/%s/%s/%s", domain, recordType, subdomain)
+	}
+
+	var resp DeleteDNSRecordByNameTypeResponse
+	if err := c.do(ctx, endpoint, c.authOnly(), &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// RetrieveDNSRecordsResponse is the response from the RetrieveDNSRecords API call.
+type RetrieveDNSRecordsResponse struct {
+	Status  string      `json:"status"`
+	Records []DNSRecord `json:"records"`
+}
+
+// RetrieveDNSRecords retrieves all DNS records for a domain.
+func (c *Client) RetrieveDNSRecords(ctx context.Context, domain string) (*RetrieveDNSRecordsResponse, error) {
+	var resp RetrieveDNSRecordsResponse
+	if err := c.do(ctx, "/dns/retrieve/"+domain, c.authOnly(), &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// RetrieveDNSRecordByID retrieves a single DNS record by domain and record ID.
+func (c *Client) RetrieveDNSRecordByID(ctx context.Context, domain, recordID string) (*RetrieveDNSRecordsResponse, error) {
+	var resp RetrieveDNSRecordsResponse
+	if err := c.do(ctx, "/dns/retrieve/"+domain+"/"+recordID, c.authOnly(), &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// RetrieveDNSRecordsByNameType retrieves DNS records by domain, subdomain and type.
+func (c *Client) RetrieveDNSRecordsByNameType(ctx context.Context, domain string, recordType RecordType, subdomain string) (*RetrieveDNSRecordsResponse, error) {
+	endpoint := fmt.Sprintf("/dns/retrieveByNameType/%s/%s", domain, recordType)
+	if subdomain != "" {
+		endpoint = fmt.Sprintf("/dns/retrieveByNameType/%s/%s/%s", domain, recordType, subdomain)
+	}
+
+	var resp RetrieveDNSRecordsResponse
+	if err := c.do(ctx, endpoint, c.authOnly(), &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
