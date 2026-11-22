@@ -8,6 +8,8 @@ type PingResponse struct {
 	YourIP string `json:"yourIp"`
 }
 
+func (r *PingResponse) apiStatus() string { return r.Status }
+
 // Ping tests connectivity to the API and returns your IP address.
 // This is useful for verifying API credentials and for dynamic DNS clients.
 func (c *Client) Ping(ctx context.Context) (*PingResponse, error) {

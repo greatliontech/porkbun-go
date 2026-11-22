@@ -2,6 +2,7 @@ package porkbun
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -58,8 +59,36 @@ type CreateDNSRecordResponse struct {
 	ID     string `json:"id"`
 }
 
+func (r *CreateDNSRecordResponse) apiStatus() string { return r.Status }
+
+// UnmarshalJSON accepts both Porkbun's numeric `"id": 302181389` and string `"id": "302181389"`.
+func (r *CreateDNSRecordResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Status string          `json:"status"`
+		ID     json.RawMessage `json:"id"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	id, err := unmarshalStringOrInt(raw.ID)
+	if err != nil {
+		return err
+	}
+	r.Status = raw.Status
+	r.ID = id
+	return nil
+}
+
 // CreateDNSRecord creates a DNS record for a domain.
 func (c *Client) CreateDNSRecord(ctx context.Context, domain string, record *CreateDNSRecordRequest) (*CreateDNSRecordResponse, error) {
+	if record == nil {
+		return nil, ErrNilRequest
+	}
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+
 	req := c.withAuth(map[string]any{
 		"type":    string(record.Type),
 		"content": record.Content,
@@ -79,7 +108,7 @@ func (c *Client) CreateDNSRecord(ctx context.Context, domain string, record *Cre
 	}
 
 	var resp CreateDNSRecordResponse
-	if err := c.do(ctx, "/dns/create/"+domain, req, &resp); err != nil {
+	if err := c.do(ctx, "/dns/create/"+escDomain, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -107,8 +136,22 @@ type EditDNSRecordResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *EditDNSRecordResponse) apiStatus() string { return r.Status }
+
 // EditDNSRecord edits a DNS record by domain and record ID.
 func (c *Client) EditDNSRecord(ctx context.Context, domain, recordID string, record *EditDNSRecordRequest) (*EditDNSRecordResponse, error) {
+	if record == nil {
+		return nil, ErrNilRequest
+	}
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escID, err := escapeRequiredSegment(recordID)
+	if err != nil {
+		return nil, err
+	}
+
 	req := c.withAuth(map[string]any{
 		"type":    string(record.Type),
 		"content": record.Content,
@@ -128,7 +171,7 @@ func (c *Client) EditDNSRecord(ctx context.Context, domain, recordID string, rec
 	}
 
 	var resp EditDNSRecordResponse
-	if err := c.do(ctx, "/dns/edit/"+domain+"/"+recordID, req, &resp); err != nil {
+	if err := c.do(ctx, "/dns/edit/"+escDomain+"/"+escID, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -151,8 +194,22 @@ type EditDNSRecordByNameTypeResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *EditDNSRecordByNameTypeResponse) apiStatus() string { return r.Status }
+
 // EditDNSRecordByNameType edits all DNS records matching a subdomain and type.
 func (c *Client) EditDNSRecordByNameType(ctx context.Context, domain string, recordType RecordType, subdomain string, record *EditDNSRecordByNameTypeRequest) (*EditDNSRecordByNameTypeResponse, error) {
+	if record == nil {
+		return nil, ErrNilRequest
+	}
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escType, err := escapeRequiredSegment(string(recordType))
+	if err != nil {
+		return nil, err
+	}
+
 	req := c.withAuth(map[string]any{
 		"content": record.Content,
 	})
@@ -167,9 +224,13 @@ func (c *Client) EditDNSRecordByNameType(ctx context.Context, domain string, rec
 		req["notes"] = *record.Notes
 	}
 
-	endpoint := fmt.Sprintf("/dns/editByNameType/%s/%s", domain, recordType)
+	endpoint := "/dns/editByNameType/" + escDomain + "/" + escType
 	if subdomain != "" {
-		endpoint = fmt.Sprintf("/dns/editByNameType/%s/%s/%s", domain, recordType, subdomain)
+		escSub, err := escapeOptionalSegment(subdomain)
+		if err != nil {
+			return nil, err
+		}
+		endpoint += "/" + escSub
 	}
 
 	var resp EditDNSRecordByNameTypeResponse
@@ -184,10 +245,20 @@ type DeleteDNSRecordResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *DeleteDNSRecordResponse) apiStatus() string { return r.Status }
+
 // DeleteDNSRecord deletes a DNS record by domain and record ID.
 func (c *Client) DeleteDNSRecord(ctx context.Context, domain, recordID string) (*DeleteDNSRecordResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escID, err := escapeRequiredSegment(recordID)
+	if err != nil {
+		return nil, err
+	}
 	var resp DeleteDNSRecordResponse
-	if err := c.do(ctx, "/dns/delete/"+domain+"/"+recordID, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/dns/delete/"+escDomain+"/"+escID, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -198,11 +269,25 @@ type DeleteDNSRecordByNameTypeResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *DeleteDNSRecordByNameTypeResponse) apiStatus() string { return r.Status }
+
 // DeleteDNSRecordByNameType deletes all DNS records matching a subdomain and type.
 func (c *Client) DeleteDNSRecordByNameType(ctx context.Context, domain string, recordType RecordType, subdomain string) (*DeleteDNSRecordByNameTypeResponse, error) {
-	endpoint := fmt.Sprintf("/dns/deleteByNameType/%s/%s", domain, recordType)
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escType, err := escapeRequiredSegment(string(recordType))
+	if err != nil {
+		return nil, err
+	}
+	endpoint := "/dns/deleteByNameType/" + escDomain + "/" + escType
 	if subdomain != "" {
-		endpoint = fmt.Sprintf("/dns/deleteByNameType/%s/%s/%s", domain, recordType, subdomain)
+		escSub, err := escapeOptionalSegment(subdomain)
+		if err != nil {
+			return nil, err
+		}
+		endpoint += "/" + escSub
 	}
 
 	var resp DeleteDNSRecordByNameTypeResponse
@@ -218,10 +303,16 @@ type RetrieveDNSRecordsResponse struct {
 	Records []DNSRecord `json:"records"`
 }
 
+func (r *RetrieveDNSRecordsResponse) apiStatus() string { return r.Status }
+
 // RetrieveDNSRecords retrieves all DNS records for a domain.
 func (c *Client) RetrieveDNSRecords(ctx context.Context, domain string) (*RetrieveDNSRecordsResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
 	var resp RetrieveDNSRecordsResponse
-	if err := c.do(ctx, "/dns/retrieve/"+domain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/dns/retrieve/"+escDomain, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -229,8 +320,16 @@ func (c *Client) RetrieveDNSRecords(ctx context.Context, domain string) (*Retrie
 
 // RetrieveDNSRecordByID retrieves a single DNS record by domain and record ID.
 func (c *Client) RetrieveDNSRecordByID(ctx context.Context, domain, recordID string) (*RetrieveDNSRecordsResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escID, err := escapeRequiredSegment(recordID)
+	if err != nil {
+		return nil, err
+	}
 	var resp RetrieveDNSRecordsResponse
-	if err := c.do(ctx, "/dns/retrieve/"+domain+"/"+recordID, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/dns/retrieve/"+escDomain+"/"+escID, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -238,9 +337,21 @@ func (c *Client) RetrieveDNSRecordByID(ctx context.Context, domain, recordID str
 
 // RetrieveDNSRecordsByNameType retrieves DNS records by domain, subdomain and type.
 func (c *Client) RetrieveDNSRecordsByNameType(ctx context.Context, domain string, recordType RecordType, subdomain string) (*RetrieveDNSRecordsResponse, error) {
-	endpoint := fmt.Sprintf("/dns/retrieveByNameType/%s/%s", domain, recordType)
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escType, err := escapeRequiredSegment(string(recordType))
+	if err != nil {
+		return nil, err
+	}
+	endpoint := "/dns/retrieveByNameType/" + escDomain + "/" + escType
 	if subdomain != "" {
-		endpoint = fmt.Sprintf("/dns/retrieveByNameType/%s/%s/%s", domain, recordType, subdomain)
+		escSub, err := escapeOptionalSegment(subdomain)
+		if err != nil {
+			return nil, err
+		}
+		endpoint += "/" + escSub
 	}
 
 	var resp RetrieveDNSRecordsResponse

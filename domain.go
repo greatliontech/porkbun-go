@@ -2,6 +2,7 @@ package porkbun
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -17,6 +18,55 @@ type Domain struct {
 	AutoRenew    int     `json:"autoRenew"`
 	NotLocal     int     `json:"notLocal"`
 	Labels       []Label `json:"labels,omitempty"`
+}
+
+// UnmarshalJSON accepts both string ("0"/"1") and integer (0/1) representations
+// for Porkbun's securityLock, whoisPrivacy, autoRenew, and notLocal flag fields.
+func (d *Domain) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Domain       string          `json:"domain"`
+		Status       string          `json:"status"`
+		TLD          string          `json:"tld"`
+		CreateDate   string          `json:"createDate"`
+		ExpireDate   string          `json:"expireDate"`
+		SecurityLock json.RawMessage `json:"securityLock"`
+		WhoisPrivacy json.RawMessage `json:"whoisPrivacy"`
+		AutoRenew    json.RawMessage `json:"autoRenew"`
+		NotLocal     json.RawMessage `json:"notLocal"`
+		Labels       []Label         `json:"labels"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	secLock, err := unmarshalStringOrInt(raw.SecurityLock)
+	if err != nil {
+		return err
+	}
+	whois, err := unmarshalStringOrInt(raw.WhoisPrivacy)
+	if err != nil {
+		return err
+	}
+	autoRenew, err := unmarshalIntOrString(raw.AutoRenew)
+	if err != nil {
+		return err
+	}
+	notLocal, err := unmarshalIntOrString(raw.NotLocal)
+	if err != nil {
+		return err
+	}
+	*d = Domain{
+		Domain:       raw.Domain,
+		Status:       raw.Status,
+		TLD:          raw.TLD,
+		CreateDate:   raw.CreateDate,
+		ExpireDate:   raw.ExpireDate,
+		SecurityLock: secLock,
+		WhoisPrivacy: whois,
+		AutoRenew:    autoRenew,
+		NotLocal:     notLocal,
+		Labels:       raw.Labels,
+	}
+	return nil
 }
 
 // Label represents a domain label.
@@ -40,6 +90,8 @@ type ListDomainsResponse struct {
 	Status  string   `json:"status"`
 	Domains []Domain `json:"domains"`
 }
+
+func (r *ListDomainsResponse) apiStatus() string { return r.Status }
 
 // ListDomains retrieves all domain names in the account.
 // Domains are returned in chunks of 1000.
@@ -67,10 +119,16 @@ type GetNameServersResponse struct {
 	NameServers []string `json:"ns"`
 }
 
+func (r *GetNameServersResponse) apiStatus() string { return r.Status }
+
 // GetNameServers retrieves the authoritative name servers for a domain.
 func (c *Client) GetNameServers(ctx context.Context, domain string) (*GetNameServersResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
 	var resp GetNameServersResponse
-	if err := c.do(ctx, "/domain/getNs/"+domain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/domain/getNs/"+escDomain, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -81,14 +139,24 @@ type UpdateNameServersResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *UpdateNameServersResponse) apiStatus() string { return r.Status }
+
 // UpdateNameServers updates the name servers for a domain.
 func (c *Client) UpdateNameServers(ctx context.Context, domain string, nameServers []string) (*UpdateNameServersResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	ns := nameServers
+	if ns == nil {
+		ns = []string{}
+	}
 	req := c.withAuth(map[string]any{
-		"ns": nameServers,
+		"ns": ns,
 	})
 
 	var resp UpdateNameServersResponse
-	if err := c.do(ctx, "/domain/updateNs/"+domain, req, &resp); err != nil {
+	if err := c.do(ctx, "/domain/updateNs/"+escDomain, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -114,6 +182,26 @@ type UpdateAutoRenewResponse struct {
 	Results map[string]UpdateAutoRenewResult `json:"results,omitempty"`
 }
 
+func (r *UpdateAutoRenewResponse) apiStatus() string { return r.Status }
+
+// UnmarshalJSON accepts both JSON object maps and empty PHP arrays for Results.
+func (r *UpdateAutoRenewResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Status  string          `json:"status"`
+		Results json.RawMessage `json:"results"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	res, err := unmarshalMapOrEmptyArray[UpdateAutoRenewResult](raw.Results)
+	if err != nil {
+		return err
+	}
+	r.Status = raw.Status
+	r.Results = res
+	return nil
+}
+
 // UpdateAutoRenew updates the auto-renew setting for one or more domains.
 // If domain is provided, it updates that single domain.
 // If domains slice is provided, it updates multiple domains.
@@ -127,7 +215,11 @@ func (c *Client) UpdateAutoRenew(ctx context.Context, status AutoRenewStatus, do
 
 	endpoint := "/domain/updateAutoRenew"
 	if domain != "" {
-		endpoint = "/domain/updateAutoRenew/" + domain
+		escDomain, err := escapeDomain(domain)
+		if err != nil {
+			return nil, err
+		}
+		endpoint = "/domain/updateAutoRenew/" + escDomain
 	}
 
 	var resp UpdateAutoRenewResponse
@@ -174,8 +266,18 @@ type AddURLForwardResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *AddURLForwardResponse) apiStatus() string { return r.Status }
+
 // AddURLForward adds URL forwarding for a domain.
 func (c *Client) AddURLForward(ctx context.Context, domain string, fwd *AddURLForwardRequest) (*AddURLForwardResponse, error) {
+	if fwd == nil {
+		return nil, ErrNilRequest
+	}
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+
 	includePath := "no"
 	if fwd.IncludePath {
 		includePath = "yes"
@@ -194,7 +296,7 @@ func (c *Client) AddURLForward(ctx context.Context, domain string, fwd *AddURLFo
 	})
 
 	var resp AddURLForwardResponse
-	if err := c.do(ctx, "/domain/addUrlForward/"+domain, req, &resp); err != nil {
+	if err := c.do(ctx, "/domain/addUrlForward/"+escDomain, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -206,10 +308,16 @@ type GetURLForwardingResponse struct {
 	Forwards []URLForward `json:"forwards"`
 }
 
+func (r *GetURLForwardingResponse) apiStatus() string { return r.Status }
+
 // GetURLForwarding retrieves URL forwarding records for a domain.
 func (c *Client) GetURLForwarding(ctx context.Context, domain string) (*GetURLForwardingResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
 	var resp GetURLForwardingResponse
-	if err := c.do(ctx, "/domain/getUrlForwarding/"+domain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/domain/getUrlForwarding/"+escDomain, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -220,10 +328,20 @@ type DeleteURLForwardResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *DeleteURLForwardResponse) apiStatus() string { return r.Status }
+
 // DeleteURLForward deletes a URL forward for a domain.
 func (c *Client) DeleteURLForward(ctx context.Context, domain, recordID string) (*DeleteURLForwardResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escID, err := escapeRequiredSegment(recordID)
+	if err != nil {
+		return nil, err
+	}
 	var resp DeleteURLForwardResponse
-	if err := c.do(ctx, "/domain/deleteUrlForward/"+domain+"/"+recordID, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/domain/deleteUrlForward/"+escDomain+"/"+escID, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -260,11 +378,17 @@ type DomainCheckResponse struct {
 	} `json:"limits"`
 }
 
+func (r *DomainCheckResponse) apiStatus() string { return r.Status }
+
 // CheckDomain checks a domain's availability.
 // Domain checks are rate limited.
 func (c *Client) CheckDomain(ctx context.Context, domain string) (*DomainCheckResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
 	var resp DomainCheckResponse
-	if err := c.do(ctx, "/domain/checkDomain/"+domain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/domain/checkDomain/"+escDomain, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -301,10 +425,18 @@ type CreateDomainResponse struct {
 	Balance int `json:"balance"`
 }
 
+func (r *CreateDomainResponse) apiStatus() string { return r.Status }
+
 // CreateDomain registers a domain.
-// Your account must have registered at least one domain in the past, have a verified
-// email address, have a verified phone number, and have enough account credit.
 func (c *Client) CreateDomain(ctx context.Context, domain string, req *CreateDomainRequest) (*CreateDomainResponse, error) {
+	if req == nil {
+		return nil, ErrNilRequest
+	}
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+
 	agreeToTerms := "no"
 	if req.AgreeToTerms {
 		agreeToTerms = "yes"
@@ -316,7 +448,7 @@ func (c *Client) CreateDomain(ctx context.Context, domain string, req *CreateDom
 	})
 
 	var resp CreateDomainResponse
-	if err := c.do(ctx, "/domain/create/"+domain, apiReq, &resp); err != nil {
+	if err := c.do(ctx, "/domain/create/"+escDomain, apiReq, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -340,14 +472,27 @@ type CreateGlueRecordResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *CreateGlueRecordResponse) apiStatus() string { return r.Status }
+
 // CreateGlueRecord creates a glue record for a domain.
 func (c *Client) CreateGlueRecord(ctx context.Context, domain, subdomain string, ips []string) (*CreateGlueRecordResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escSub, err := escapeRequiredSegment(subdomain)
+	if err != nil {
+		return nil, err
+	}
+	if ips == nil {
+		ips = []string{}
+	}
 	req := c.withAuth(map[string]any{
 		"ips": ips,
 	})
 
 	var resp CreateGlueRecordResponse
-	if err := c.do(ctx, "/domain/createGlue/"+domain+"/"+subdomain, req, &resp); err != nil {
+	if err := c.do(ctx, "/domain/createGlue/"+escDomain+"/"+escSub, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -358,15 +503,28 @@ type UpdateGlueRecordResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *UpdateGlueRecordResponse) apiStatus() string { return r.Status }
+
 // UpdateGlueRecord updates a glue record for a domain.
 // Current IP addresses will be removed and replaced with the new ones.
 func (c *Client) UpdateGlueRecord(ctx context.Context, domain, subdomain string, ips []string) (*UpdateGlueRecordResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escSub, err := escapeRequiredSegment(subdomain)
+	if err != nil {
+		return nil, err
+	}
+	if ips == nil {
+		ips = []string{}
+	}
 	req := c.withAuth(map[string]any{
 		"ips": ips,
 	})
 
 	var resp UpdateGlueRecordResponse
-	if err := c.do(ctx, "/domain/updateGlue/"+domain+"/"+subdomain, req, &resp); err != nil {
+	if err := c.do(ctx, "/domain/updateGlue/"+escDomain+"/"+escSub, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -377,10 +535,20 @@ type DeleteGlueRecordResponse struct {
 	Status string `json:"status"`
 }
 
+func (r *DeleteGlueRecordResponse) apiStatus() string { return r.Status }
+
 // DeleteGlueRecord deletes a glue record for a domain.
 func (c *Client) DeleteGlueRecord(ctx context.Context, domain, subdomain string) (*DeleteGlueRecordResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	escSub, err := escapeRequiredSegment(subdomain)
+	if err != nil {
+		return nil, err
+	}
 	var resp DeleteGlueRecordResponse
-	if err := c.do(ctx, "/domain/deleteGlue/"+domain+"/"+subdomain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/domain/deleteGlue/"+escDomain+"/"+escSub, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -392,8 +560,13 @@ type GetGlueRecordsResponse struct {
 	Hosts  [][]interface{} `json:"hosts"`
 }
 
+func (r *GetGlueRecordsResponse) apiStatus() string { return r.Status }
+
 // ParsedGlueRecords returns the glue records in a more usable format.
 func (r *GetGlueRecordsResponse) ParsedGlueRecords() []GlueRecord {
+	if r == nil {
+		return nil
+	}
 	var records []GlueRecord
 	for _, host := range r.Hosts {
 		if len(host) < 2 {
@@ -430,8 +603,12 @@ func (r *GetGlueRecordsResponse) ParsedGlueRecords() []GlueRecord {
 
 // GetGlueRecords retrieves glue records for a domain.
 func (c *Client) GetGlueRecords(ctx context.Context, domain string) (*GetGlueRecordsResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
 	var resp GetGlueRecordsResponse
-	if err := c.do(ctx, "/domain/getGlue/"+domain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/domain/getGlue/"+escDomain, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

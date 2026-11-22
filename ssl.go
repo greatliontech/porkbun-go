@@ -10,10 +10,16 @@ type SSLBundleResponse struct {
 	PublicKey        string `json:"publickey"`
 }
 
+func (r *SSLBundleResponse) apiStatus() string { return r.Status }
+
 // RetrieveSSLBundle retrieves the SSL certificate bundle for a domain.
 func (c *Client) RetrieveSSLBundle(ctx context.Context, domain string) (*SSLBundleResponse, error) {
+	escDomain, err := escapeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
 	var resp SSLBundleResponse
-	if err := c.do(ctx, "/ssl/retrieve/"+domain, c.authOnly(), &resp); err != nil {
+	if err := c.do(ctx, "/ssl/retrieve/"+escDomain, c.authOnly(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
